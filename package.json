@@ -1,6 +1,6 @@
 {
   "name": "inkstone-minecraft",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Inkstone Minecraft MCP：离线建图与 3D 构件，另有可选 Fabric 开发入口",
   "author": "Yu-DaTouX",
   "license": "MIT",
