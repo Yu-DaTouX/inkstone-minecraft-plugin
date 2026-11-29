@@ -35,6 +35,7 @@ import { analyzePalette, imageFromGrid, parseHexColor, renderTextureView } from 
 import { ZipReader } from '../src/core/dev/zip.ts'
 import { handleMessage, text, type ToolResult } from '../mcp/protocol.ts'
 import { createTools, createToolsWithExtras, formatApply, loadExtraTools, USER_IN_CONTROL } from '../mcp/tools.ts'
+import { createReferenceTools } from '../mcp/tools-reference.ts'
 import { DevProject, environmentCommands } from '../src/core/dev/runner.ts'
 import type { DevSessionInfo } from '../src/shared/dev-api.ts'
 
@@ -512,7 +513,8 @@ try {
 
   await test('MCP 工具标注只读与破坏性提示', () => {
     const hints = Object.fromEntries(createTools({ options: { dataDir: root, javaPaths: [] } } as unknown as Parameters<typeof createTools>[0]).map((tool) => [tool.name, tool.annotations]))
-    assert.equal(Object.keys(hints).length, 12)
+    assert.equal(Object.keys(hints).length, 13)
+    assert.equal(hints.mc_dev_project?.destructiveHint, false)
     assert.equal(hints.mc_options?.readOnlyHint, false)
     assert.equal(hints.mc_logs?.readOnlyHint, true)
     assert.equal(hints.mc_command?.destructiveHint, true)
@@ -1050,17 +1052,40 @@ try {
     }
   })
 
+  await test('mc_reference_plan：俯视参考图标定转世界坐标', async () => {
+    const tool = createReferenceTools()[0]
+    assert.equal(tool.name, 'mc_reference_plan')
+    const planned = await tool.run({ origin: [0, 0], axisEnd: [30, 0], worldOrigin: [100, -64], length: 61, points: { a: [0, 0], b: [30, 0], c: [0, 15] } })
+    assert.equal(planned.isError, undefined)
+    const body = planned.content.map((item) => item.text ?? '').join('')
+    assert.deepEqual(JSON.parse(body), { length: 61, blocksPerReferenceUnit: 2, points: { a: [100, -64], b: [160, -64], c: [100, -34] } })
+    const turned = await tool.run({ origin: [0, 0], axisEnd: [0, 30], worldOrigin: [0, 0], length: 31, points: { far: [0, 30], side: [30, 0] } })
+    const turnedPoints = JSON.parse(turned.content.map((item) => item.text ?? '').join('')).points
+    assert.deepEqual(turnedPoints.far, [30, 0], '图上轴向 +y 时，轴上点落在世界 +X')
+    assert.deepEqual(turnedPoints.side, [0, -30], '轴向顺时针 90 度一侧对应世界 -Z')
+    for (const [args, pattern] of [
+      [{ origin: [0, 0], axisEnd: [0, 0], worldOrigin: [0, 0], length: 5, points: { a: [1, 1] } }, /标定轴不得为零/],
+      [{ origin: [0, 0], axisEnd: [5, 0], worldOrigin: [0, 0], length: 1, points: { a: [1, 1] } }, /2–65536/],
+      [{ origin: [0, 0], axisEnd: [5, 0], worldOrigin: [0, 0], length: 5, points: {} }, /1–4096/],
+      [{ origin: [0, 0], axisEnd: [5, 0], worldOrigin: [0, 0], length: 5, points: { a: [1] } }, /无效参考点：a/]
+    ] as Array<[Record<string, unknown>, RegExp]>) {
+      const failed = await tool.run(args)
+      assert.equal(failed.isError, true, JSON.stringify(args))
+      assert.match(failed.content.map((item) => item.text ?? '').join(''), pattern)
+    }
+  })
+
   await test('注册 T1–T3 的工具：tools/list 能看到全部', async () => {
     const logs: string[] = []
     const context = { options: { runtimesDir: root, javaPaths: [], maxMemoryMb: 4096, log: (line: string) => logs.push(line) }, project: () => stubProject('agent', []) } as unknown as Parameters<typeof createToolsWithExtras>[0]
     const tools = await createToolsWithExtras(context)
     const names = tools.map((tool) => tool.name)
-    for (const name of ['mc_test', 'mc_world', 'mc_input', 'mc_ui', 'mc_chat', 'mc_script', 'mc_perf']) assert.ok(names.includes(name), `缺少 ${name}（当前：${names.join(', ')}）`)
+    for (const name of ['mc_reference_plan', 'mc_test', 'mc_world', 'mc_input', 'mc_ui', 'mc_chat', 'mc_script', 'mc_perf']) assert.ok(names.includes(name), `缺少 ${name}（当前：${names.join(', ')}）`)
     assert.equal(new Set(names).size, names.length)
     const emptyDir = join(root, 'no-modules')
     await mkdir(emptyDir, { recursive: true })
     assert.deepEqual(await loadExtraTools(context, emptyDir), [])
-    assert.equal(logs.length, 4)
+    assert.equal(logs.length, 5)
   })
 
   console.log(`✓ ${passed} 项通过`)

@@ -1,24 +1,30 @@
 {
   "name": "inkstone-minecraft",
   "version": "0.1.3",
-  "description": "Inkstone Minecraft：砚插件，让 agent 开发 Minecraft Fabric mod（MCP 工具、技能、伴随 mod 与开发核心）",
+  "description": "Inkstone Minecraft MCP：离线建图与 3D 构件，另有可选 Fabric 开发入口",
   "author": "Yu-DaTouX",
   "license": "MIT",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.6.0"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit -p mcp/tsconfig.json",
-    "test": "npm run -s test:dev && npm run -s test:jbr && npm run -s test:worlds && npm run -s test:interact && npm run -s test:tick && npm run -s test:gametest && npm run -s test:issues && npm run -s test:apply && npm run -s test:scene",
+    "test": "npm run -s test:dev && npm run -s test:jbr && npm run -s test:worlds && npm run -s test:interact && npm run -s test:tick && npm run -s test:gametest && npm run -s test:issues && npm run -s test:apply && npm run -s test:scene && npm run -s test:map && npm run -s test:launcher",
+    "test:apply": "node --no-warnings scripts/test-apply.ts",
+    "test:launcher": "node --no-warnings scripts/test-launcher.ts",
+    "test:map": "node --no-warnings scripts/test-map.mjs",
     "test:scene": "node --no-warnings scripts/test-scene.mjs",
     "test:issues": "node --no-warnings scripts/test-issues.ts",
-    "test:apply": "node --no-warnings scripts/test-apply.ts",
     "test:dev": "node --no-warnings scripts/test-dev.ts",
     "test:jbr": "node --no-warnings scripts/test-jbr.ts",
     "test:worlds": "node --no-warnings scripts/test-worlds.ts",
     "test:interact": "node --experimental-strip-types --no-warnings scripts/test-interact.ts",
     "test:tick": "node --experimental-strip-types --no-warnings scripts/test-tick.ts",
     "test:gametest": "node --experimental-strip-types --no-warnings scripts/test-gametest.ts",
-    "mcp": "node --no-warnings mcp/server.ts"
+    "mcp": "node --no-warnings mcp/server.ts",
+    "mcp:dev": "node --no-warnings mcp/dev-server.ts"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",

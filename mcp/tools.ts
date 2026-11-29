@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
@@ -8,7 +9,7 @@ import { createFabricProject } from '../src/core/dev/create-project.ts'
 import { formatMapping, loadMappingTable, lookupMapping } from '../src/core/dev/mappings.ts'
 import { decodePng, encodePng, scaleDown } from '../src/core/dev/png.ts'
 import { DevProject, LAUNCH_ENV_KEYS, type LaunchEnv } from '../src/core/dev/runner.ts'
-import { readJson, statePaths, type SessionFile } from '../src/core/dev/session.ts'
+import { readJson, statePaths, writeJson, type SessionFile } from '../src/core/dev/session.ts'
 import { readSource, searchSources, sourceRoots, type SourceScope } from '../src/core/dev/sources.ts'
 import { loadTexture, texturePathFromId, textureWriteDir } from '../src/core/dev/texture-lookup.ts'
 import { imageFromGrid, renderTextureView } from '../src/core/dev/texture.ts'
@@ -22,6 +23,7 @@ export interface McpContextOptions {
   runtimesDir: string
   javaPaths: string[]
   maxMemoryMb: number
+  bindingsDir?: string
   log: (line: string) => void
 }
 
@@ -35,7 +37,8 @@ async function userInControl(project: DevProject): Promise<boolean> {
   }
 }
 
-const PROJECT_PROPERTY = { type: 'string', description: 'Fabric mod 项目根目录（含 build.gradle）。省略时用 INKSTONE_MC_PROJECT 或当前目录' }
+const PROJECT_PROPERTY = { type: 'string', description: 'Fabric 模组工程根目录；省略时使用 INKSTONE_MC_PROJECT、当前工作目录的绑定或当前目录。用 mc_dev_project 管理绑定。' }
+const gradleProject = (dir: string) => existsSync(join(dir, 'build.gradle')) || existsSync(join(dir, 'build.gradle.kts'))
 
 export class McpContext {
   private readonly projects = new Map<string, DevProject>()
@@ -45,10 +48,43 @@ export class McpContext {
     this.options = options
   }
 
+  private bindingFile(): string | undefined {
+    const cwd = realpathSync(process.cwd())
+    const key = createHash('sha256').update(process.platform === 'win32' ? cwd.toLowerCase() : cwd).digest('hex')
+    return this.options.bindingsDir ? join(this.options.bindingsDir, `${key}.json`) : undefined
+  }
+
+  private binding(): string | undefined {
+    const path = this.bindingFile()
+    if (!path || !existsSync(path)) return undefined
+    const value: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    if (value === null) return undefined
+    if (typeof value !== 'string' || !isAbsolute(value)) throw new Error('Fabric 工程绑定无效；请用 mc_dev_project 重新绑定')
+    return value
+  }
+
+  async configureBinding(action: unknown, project: unknown): Promise<ToolResult> {
+    const file = this.bindingFile()
+    if (action !== 'status') {
+      if (!file) throw new Error('这个 Fabric 服务未配置绑定数据目录')
+      if (action === 'bind') {
+        if (typeof project !== 'string' || !project.trim()) throw new Error('bind 需要用户指定的 Fabric 工程路径')
+        const target = resolve(project)
+        if (!gradleProject(target)) throw new Error(`${target} 缺少 build.gradle 或 build.gradle.kts`)
+        await writeJson(file, realpathSync(target))
+      } else if (action === 'unbind') await writeJson(file, null)
+      else throw new Error('action 必须是 status、bind 或 unbind')
+    }
+    const bound = this.binding(), env = process.env.INKSTONE_MC_PROJECT
+    const effective = resolve(env || bound || process.cwd())
+    const value = { workspace: process.cwd(), bound: bound ?? null, project: effective, source: env ? 'environment' : bound ? 'binding' : 'cwd', ready: gradleProject(effective) }
+    return { ...text(JSON.stringify(value)), structuredContent: value }
+  }
+
   projectDir(args: Record<string, unknown>): string {
-    const raw = typeof args.project === 'string' && args.project.trim() ? args.project.trim() : process.env.INKSTONE_MC_PROJECT || process.cwd()
+    const raw = typeof args.project === 'string' && args.project.trim() ? args.project.trim() : process.env.INKSTONE_MC_PROJECT || this.binding() || process.cwd()
     const dir = resolve(raw)
-    if (!existsSync(join(dir, 'build.gradle')) && !existsSync(join(dir, 'build.gradle.kts'))) throw new Error(`${dir} 不是 Gradle 项目；用 project 参数指向 Fabric mod 项目根目录`)
+    if (!gradleProject(dir)) throw new Error(`${dir} 缺少 build.gradle 或 build.gradle.kts；仅模组开发需要项目。用 mc_dev_project status 检查绑定，或提供用户指定的 project 路径；做地图请选择默认 Minecraft MCP。`)
     return dir
   }
 
@@ -386,6 +422,13 @@ async function sessionHint(projectDir: string): Promise<string | null> {
 
 export function createTools(context: McpContext): ToolDefinition[] {
   const tools: ToolDefinition[] = [
+    {
+      name: 'mc_dev_project',
+      title: 'Fabric 工程绑定和状态',
+      description: 'status 检查当前工作目录的 Fabric 工程绑定及其可用性，不扫描磁盘、不编译。bind 将用户指定的工程绑定到当前工作目录，换会话后复用；unbind 只清除绑定，不修改工程。显式 project 和 INKSTONE_MC_PROJECT 优先。',
+      inputSchema: { type: 'object', properties: { action: { enum: ['status', 'bind', 'unbind'] }, project: { type: 'string' } }, required: ['action'] },
+      run: async (args) => context.configureBinding(args.action, args.project)
+    },
     {
       name: 'mc_build',
       title: '编译 mod',
@@ -854,7 +897,7 @@ export function createTools(context: McpContext): ToolDefinition[] {
       inputSchema: {
         type: 'object',
         properties: {
-          minecraft_version: { type: 'string', description: '例如 1.21.1' },
+          minecraft_version: { type: 'string', description: '例如 1.21.1。伴随 mod 完整交互（截图/命令/界面/tick）目前支持 1.21–1.21.1 与 26.1.x，优先选这些版本' },
           mod_id: { type: 'string', description: '小写字母开头，只含 a-z 0-9 _ -' },
           package_name: { type: 'string', description: '例如 com.example.mymod' },
           target_dir: { type: 'string' },
@@ -890,6 +933,7 @@ export function createTools(context: McpContext): ToolDefinition[] {
 }
 
 const TOOL_HINTS: Record<string, Record<string, boolean>> = {
+  mc_dev_project: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   mc_build: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
   mc_apply: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
   mc_run: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
@@ -905,6 +949,7 @@ const TOOL_HINTS: Record<string, Record<string, boolean>> = {
 }
 
 const EXTRA_MODULES: Array<{ file: string; factory: string }> = [
+  { file: 'tools-reference.ts', factory: 'createReferenceTools' },
   { file: 'tools-test.ts', factory: 'createTestTools' },
   { file: 'tools-world.ts', factory: 'createWorldTools' },
   { file: 'tools-interact.ts', factory: 'createInteractTools' },

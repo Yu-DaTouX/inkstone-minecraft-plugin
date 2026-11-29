@@ -45,6 +45,15 @@ public final class Companion {
 	public static void init(GameBridge bridge, Consumer<String> log) {
 		sink = log;
 		if (!enabled()) {
+			if (Boolean.getBoolean("inkstone.launcher.observe") && !FabricLoader.getInstance().isDevelopmentEnvironment()) {
+				try {
+					LauncherObserver.start(bridge);
+					log.accept("launcher observation enabled (read only)");
+				} catch (Exception error) {
+					log.accept("launcher observation unavailable: " + error.getClass().getSimpleName());
+				}
+				return;
+			}
 			log.accept("disabled: not a development environment or missing inkstone.companion.token / inkstone.companion.port");
 			return;
 		}

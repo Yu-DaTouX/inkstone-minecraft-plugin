@@ -24,12 +24,16 @@ public final class CompanionServer {
 	private final byte[] token;
 	private final HttpServer server;
 	private final ExecutorService executor;
-	private final Router router;
+	private final java.util.function.BiFunction<String, JsonObject, Response> dispatch;
 
 	public CompanionServer(int port, String token, Router router) throws IOException {
+		this(port, token, router::dispatch);
+	}
+
+	CompanionServer(int port, String token, java.util.function.BiFunction<String, JsonObject, Response> dispatch) throws IOException {
 		this.token = token.getBytes(StandardCharsets.UTF_8);
-		this.router = router;
-		this.server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 16);
+		this.dispatch = dispatch;
+		this.server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 16);
 		this.executor = Executors.newFixedThreadPool(2, runnable -> {
 			Thread thread = new Thread(runnable, "inkstone-companion-http");
 			thread.setDaemon(true);
@@ -47,7 +51,7 @@ public final class CompanionServer {
 		return server.getAddress().getPort();
 	}
 
-	private void stop() {
+	void stop() {
 		server.stop(0);
 		executor.shutdownNow();
 	}
@@ -77,7 +81,7 @@ public final class CompanionServer {
 			}
 			JsonObject body = readBody(exchange);
 			String path = exchange.getRequestURI().getPath();
-			Response response = router.dispatch(path, body);
+			Response response = dispatch.apply(path, body);
 			if (response.png() != null) sendBytes(exchange, 200, "image/png", response.png());
 			else sendJson(exchange, response.status(), response.json());
 		} catch (LinkageError error) {

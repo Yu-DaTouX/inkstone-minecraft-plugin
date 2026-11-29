@@ -9,7 +9,7 @@ if (!projectDir || !outDir) {
   process.exit(2)
 }
 await mkdir(outDir, { recursive: true })
-const server = spawn(process.execPath, ['--no-warnings', fileURLToPath(new URL('../mcp/server.ts', import.meta.url))], {
+const server = spawn(process.execPath, ['--no-warnings', fileURLToPath(new URL('../mcp/dev-server.ts', import.meta.url))], {
   env: { ...process.env, INKSTONE_MC_PROJECT: projectDir },
   stdio: ['pipe', 'pipe', 'pipe']
 })

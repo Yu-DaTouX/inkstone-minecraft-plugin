@@ -1,26 +1,12 @@
 import { join } from 'node:path'
-import { dataDir, loadDevSettings } from '../src/core/dev/settings.ts'
+import { dataDir } from '../src/core/dev/settings.ts'
 import { serveStdio } from './protocol.ts'
-import { createToolsWithExtras, McpContext } from './tools.ts'
+import { createMapTools } from './map/tools.ts'
 import { createSceneTools } from './scene/tools.mjs'
 import pkg from '../package.json' with { type: 'json' }
 
-const INSTRUCTIONS = [
-  'scene_* 可以独立于 Minecraft 创建、检查、修改 3D 构件；scene_query_structure 按规则定位异常；仅预览和 .blend 导出需要 Blender（PATH 或 SCENE3D_BLENDER）。',
-  'Inkstone Minecraft 开发工具：给 Fabric mod 开发用，开发客户端由 mc_run 启动并常驻。',
-  '常规循环：改代码或资源 → mc_apply（热替换 / 资源重载 / 数据 /reload，必要时报告需要重启）→ mc_view 或 mc_command 验证 → 出错看 mc_logs。',
-  '套路是「搭现场用命令，触发用输入与界面，再用查询和截图断言」：环境用 mc_command 或 mc_run 的 gamemode/difficulty/lang/time/weather 参数摆好，交互用 mc_input / mc_ui 真实按键点击，结果用 mc_inspect（含 what=player）、mc_chat、mc_perf、mc_view 连拍确认。要数坐标的界面截图加 grid（网格与刻度，和 mc_ui click 同一坐标系），盯目标用 mc_highlight，等条件用 mc_wait 而不是反复截图轮询。',
-  '开发客户端必须用 JBR 启动以支持增强热替换；本机没有时第一次 mc_run start 会自动下载（约 100MB，只下一次），告知用户即可。',
-  '看不懂贴图时用 mc_texture（放大 + 网格 + 调色板 + 像素字符图）；看游戏内效果用 mc_view target=item/block/screen。',
-  '查 Minecraft 原版实现用 mc_source，名字对不上时用 mc_mapping。客户端语言等选项用 mc_options；测试用 mc_test；存档用 mc_world。详细规范见 inkstone-fabric-dev 技能。'
-].join('\n')
-
 const root = dataDir()
-const settings = await loadDevSettings(join(root, 'settings.json'))
-const context = new McpContext({
-  runtimesDir: join(root, 'runtimes'),
-  javaPaths: settings.extraJavaPaths,
-  maxMemoryMb: settings.maxMemoryMb,
-  log: (line) => process.stderr.write(`${line}\n`)
+serveStdio([...createMapTools(join(root, 'map')), ...createSceneTools(join(root, 'scene3d-output'))], {
+  name: 'inkstone-minecraft', version: pkg.version,
+  instructions: 'Minecraft Java 1.21.1 离线建图：mc_world list 找回跨会话存档，或 create 新建；用 mc_block_state 查方块和楼梯朝向，mc_place_blocks 批量放置，mc_check_blocks 回读，mc_map_preview 看局部，mc_world_export 交付可玩的 ZIP。无需寻找 Minecraft 工程、Java 或 Gradle。scene_* 可以米为单位独立编辑 3D 构件和检查结构；预览和 .blend 导出需要 Blender，3D 场景暂不能自动转方块。Fabric 模组开发走单独的 inkstone-minecraft-dev MCP。'
 })
-serveStdio([...await createToolsWithExtras(context), ...createSceneTools(join(root, 'scene3d-output'))], { name: 'inkstone-minecraft', version: pkg.version, instructions: INSTRUCTIONS })

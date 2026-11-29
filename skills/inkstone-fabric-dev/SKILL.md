@@ -1,9 +1,15 @@
 ---
 name: inkstone-fabric-dev
-description: 开发 Minecraft Fabric mod（新建项目、加物品方块、画贴图、写 Mixin、改配方、修崩溃）并在开发客户端里验证时使用。配合 inkstone-minecraft MCP 的 mc_* 工具：改完代码用 mc_apply 热替换或重载，用 mc_view 截图/渲染确认，用 mc_logs 查崩溃。用户只说「做个红宝石 mod」「这个方块贴图不对」「游戏崩了」也算。
+description: 开发 Minecraft Fabric mod（新建项目、加物品方块、画贴图、写 Mixin、改配方、修崩溃）并在开发客户端里验证时使用。配合 inkstone-minecraft-dev MCP 的 mc_* 工具：改完代码用 mc_apply 热替换或重载，用 mc_view 截图/渲染确认，用 mc_logs 查崩溃。用户只说「做个红宝石 mod」「这个方块贴图不对」「游戏崩了」也算。
 ---
 
 # Fabric mod 开发循环
+
+先区分三个目标：
+
+- 用户自己用启动器开的游戏：使用 `mc_launcher action=list`，按游戏目录选 `instance`，再用 `status` 确认。看画面用 `screen`，查角色用 `player`，查性能用 `perf`。仅观察，不需要 Gradle 工程，不要用 `mc_run start` 另开窗口。列表为空时说明首次设置：安装匹配版本的新版 Inkstone Companion，在启动器 JVM 参数加入 `-Dinkstone.launcher.observe=true` 后启动。之后可在游戏已打开时连接；移除参数后下次启动不开放观察。
+- 要改模组、热替换和模拟输入：用 `mc_dev_project status` 查看开发工程，只有用户指定路径才绑定。开发工具不控制上面的启动器实例。
+- 只想建地图：使用默认建图 MCP，不用绑定工程或启动客户端。
 
 目标是让用户看到改动在游戏里生效，而不是只让代码能编译。每一轮都按「改 → 同步 → 看」走完，并把截图或渲染图给用户看。
 

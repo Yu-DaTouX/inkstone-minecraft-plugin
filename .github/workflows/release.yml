@@ -26,7 +26,11 @@ jobs:
       - run: npm ci
 
       - run: npm run typecheck
+      - run: npm run test:launcher
+      - run: npm run test:dev
+      - run: npm run test:worlds
       - run: npm run test:scene
+      - run: npm run test:map
 
       - uses: actions/setup-java@v4
         with:
