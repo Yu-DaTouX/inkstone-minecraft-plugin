@@ -149,21 +149,28 @@ try {
   if (!java) { skipped += 3; console.log('SKIP: 3 个 JVM/JAR 夹具需要 JDK（可用 INKSTONE_TEST_JAVA 指定）') }
   else {
     const bin = dirname(java)
-    const classes = join(root, '暮色 with space', 'classes')
+    const probe = await execute(java, ['-XshowSettings:properties', '-version'], { windowsHide: true })
+    const nativeEncoding = /native.encoding\s*=\s*(\S+)/.exec(probe.stderr)?.[1] ?? ''
+    const windowsPowerShell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const nativeCodePage = process.platform === 'win32'
+      ? await execute(windowsPowerShell, ['-NoProfile', '-NonInteractive', '-Command', '[System.Text.Encoding]::Default.CodePage'], { windowsHide: true }).then((out) => out.stdout.trim(), () => '65001')
+      : '65001'
+    const unicodeDir = process.platform !== 'win32' || (nativeCodePage === '65001' && /^UTF-?8$/i.test(nativeEncoding))
+    const classes = join(root, unicodeDir ? '暮色 with space' : 'unicode with space', 'classes')
     await mkdir(classes, { recursive: true })
     const source = join(root, 'Probe.java')
     await writeFile(source, 'public class Probe { public static void main(String[] args) { System.out.println("probe-ok"); System.out.println(java.util.UUID.nameUUIDFromBytes("OfflinePlayer:InkstoneAgent".getBytes(java.nio.charset.StandardCharsets.UTF_8))); } public void sampleMethod() {} }', 'utf8')
     await execute(join(bin, process.platform === 'win32' ? 'javac.exe' : 'javac'), ['-encoding', 'UTF-8', '-d', classes, source], { windowsHide: true })
-    await test('后台 JVM 在含中文和空格的真实 classpath 上启动成功', async () => {
+    await test(`后台 JVM 在含${unicodeDir ? '中文' : '非 ASCII'}和空格的真实 classpath 上启动成功`, async () => {
       const file = join(root, 'client.args')
       await writeLaunchArgFile(file, ['-cp', classes, 'Probe'])
       const result = await execute(java, [`@${file}`], { windowsHide: true })
       assert.match(result.stdout, /probe-ok/)
       const profile = stablePlayerArgs([])
       assert.ok(result.stdout.includes(profile[profile.indexOf('--uuid') + 1]))
-      const settings = await execute(java, ['-XshowSettings:properties', '-version'], { windowsHide: true })
-      const encoding = /native.encoding\s*=\s*(\S+)/.exec(settings.stderr)?.[1]
-      if (process.platform === 'win32' && encoding && !/^UTF-?8$/i.test(encoding)) assert.notDeepEqual(await readFile(file), Buffer.from(argFileText(['-cp', classes, 'Probe']), 'utf8'))
+      const expectsRewrite = process.platform === 'win32' && nativeCodePage !== '65001' && /[^\x00-\x7f]/.test(classes)
+      if (expectsRewrite) assert.notDeepEqual(await readFile(file), Buffer.from(argFileText(['-cp', classes, 'Probe']), 'utf8'), '非 UTF-8 系统编码下含非 ASCII 路径的参数文件应按本地编码重写')
+
     })
     const jar = join(root, 'fixture-api-1.0.jar')
     await execute(join(bin, process.platform === 'win32' ? 'jar.exe' : 'jar'), ['--create', '--file', jar, '-C', classes, '.'], { windowsHide: true })
