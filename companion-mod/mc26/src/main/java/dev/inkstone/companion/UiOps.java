@@ -17,6 +17,7 @@ import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Checkbox;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.events.ContainerEventHandler;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.Screen;
@@ -36,6 +37,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 
 final class UiOps {
+	private static final int MAX_WIDGET_DEPTH = 6;
+
 	private UiOps() {
 	}
 
@@ -87,7 +90,7 @@ final class UiOps {
 
 	private static List<AbstractWidget> clickable(Screen screen) {
 		List<AbstractWidget> widgets = new ArrayList<>();
-		for (GuiEventListener element : screen.children()) {
+		for (GuiEventListener element : Ui.reachable(screen.children(), MAX_WIDGET_DEPTH, (GuiEventListener node) -> node instanceof ContainerEventHandler container ? container.children() : List.of())) {
 			if (element instanceof AbstractWidget widget && widget.visible) widgets.add(widget);
 		}
 		return widgets;

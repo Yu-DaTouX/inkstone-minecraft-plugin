@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, openSync, closeSync } from 'node:fs'
+import { existsSync, openSync, closeSync, readFileSync } from 'node:fs'
 import { mkdir, open, readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type { JavaEntry } from '../../shared/dev-api.ts'
@@ -15,7 +15,7 @@ import { hotswapClasses } from './hotswap.ts'
 import { jbrDownloadHint, resolveJbr, supportsEnhancedRedefinition } from './jbr.ts'
 import { downloadJbr } from './jbr-download.ts'
 import { filterLogDetails, listCrashes, tailFile } from './logs.ts'
-import { classifyResources, diffManifest, isLangFile, langRegistrationCandidates, mixinPackagesFrom, registrationCandidates, scanManifest, type FileManifest } from './manifest.ts'
+import { classifyResources, diffManifest, findInRoots, isLangFile, langRegistrationCandidates, mixinPackagesFrom, registrationCandidates, scanManifest, staticInitializerChanges, type FileManifest } from './manifest.ts'
 import {
   agentWindowJvmArgs,
   writeLaunchArgFile,
@@ -588,14 +588,29 @@ export class DevProject {
       result.hotswap.restartNeeded = true
       result.hotswap.restartReasons.push({ reason: 'registration', detail: `新资源对应的 ${unregistered.join('、')} 还没注册进游戏：注册表在启动时冻结，新物品/方块要重启才会出现` })
     }
-    if (endpoint && (resources.assets.length || kind === 'resources')) {
-      await companionRequest(endpoint, '/reload-resources', {}, 240_000)
-      result.resourcesReloaded = true
+    if (kind === 'classes' && (classDiff.changed.length || classDiff.added.length)) {
+      const scan = staticInitializerChanges([...classDiff.added, ...classDiff.changed], (path) => this.classBytes(spec, path))
+      if (scan.classes.length) {
+        result.restartNeeded = true
+        result.hotswap ??= { swapped: [], added: [], removed: [], skippedNotLoaded: [], restartNeeded: true, restartReasons: [] }
+        result.hotswap.restartNeeded = true
+        result.hotswap.restartReasons.push(...scan.reasons)
+      }
     }
-    if (endpoint && resources.data.length) {
-      const reload = await this.commandWith(endpoint, 'reload')
-      result.dataReloaded = reload.ok
-      if (!reload.ok) result.notes.push(`/reload 失败：${reload.error ?? reload.output.join(' ')}`)
+    if (endpoint && (resources.assets.length || resources.data.length || kind === 'resources')) {
+      const before = await this.readLogSince(null, Number.MAX_SAFE_INTEGER)
+      if (resources.assets.length || kind === 'resources') {
+        await companionRequest(endpoint, '/reload-resources', {}, 240_000)
+        result.resourcesReloaded = true
+      }
+      if (resources.data.length) {
+        const reload = await this.commandWith(endpoint, 'reload')
+        result.dataReloaded = reload.ok
+        if (!reload.ok) result.notes.push(`/reload 失败：${reload.error ?? reload.output.join(' ')}`)
+      }
+      const added = await this.readLogSince(before.file, before.offset)
+      const problems = filterLogDetails(added.text, { levels: ['ERROR', 'WARN'], filter: "Couldn't parse|Parsing error|Missing|Unable to load|Exception|Failed" })
+      if (problems.lines.length) result.notes.push(`⚠️ 重载期间日志出现异常：\n${problems.lines.slice(0, 15).join('\n')}`)
     }
     if (!endpoint && (resources.assets.length || resources.data.length)) result.notes.push('没有伴随 mod，资源和数据改动需要手动按 F3+T 或执行 /reload')
     await writeJson(this.paths.classes, nextClasses)
@@ -611,6 +626,16 @@ export class DevProject {
       }
     }
     return result
+  }
+
+  private classBytes(spec: LaunchSpec, path: string): Buffer | null {
+    const file = findInRoots(this.classRoots(spec), path)
+    if (!file) return null
+    try {
+      return readFileSync(file)
+    } catch {
+      return null
+    }
   }
 
   private async unregistered(endpoint: CompanionEndpoint, candidates: Array<{ registry: 'item' | 'block'; id: string }>): Promise<string[]> {

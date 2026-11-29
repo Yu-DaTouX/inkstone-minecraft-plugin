@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { companionRequest } from '../src/core/dev/companion.ts'
 import { gridRequest } from '../src/core/dev/interact.ts'
-import { createImage, encodePng } from '../src/core/dev/png.ts'
+import { createImage, decodePng, encodePng, scaleDown } from '../src/core/dev/png.ts'
 import type { DevProject } from '../src/core/dev/runner.ts'
 import { agentWindowJvmArgs } from '../src/core/dev/session.ts'
 import type { ToolResult } from '../mcp/protocol.ts'
@@ -36,7 +36,8 @@ const state = {
   screen: 'none' as ScreenName,
   chat: '',
   requests: [] as Array<{ path: string; body: Record<string, unknown> }>,
-  images: [] as Array<{ path: string; body: Record<string, unknown> }>
+  images: [] as Array<{ path: string; body: Record<string, unknown> }>,
+  shot: shotPng
 }
 
 const HEALTH = 20
@@ -136,7 +137,7 @@ function scriptReply(body: Record<string, unknown>): unknown {
       const op = typeof step.op === 'string' ? step.op : ''
       const tick = 100 + index
       if (op === 'command' && step.command === '/fail') return { index, op, tick, timeMs: 4, ok: false, error: '命令不存在' }
-      if (op === 'screenshot') return { index, op, tick, timeMs: 12, ok: true, result: { file: 'shot.png' }, image: shotPng.toString('base64') }
+      if (op === 'screenshot') return { index, op, tick, timeMs: 12, ok: true, result: { file: 'shot.png' }, image: state.shot.toString('base64') }
       if (op === 'wait') return { index, op, tick: tick + Number(step.ticks ?? 0), timeMs: 30, ok: true }
       if (['command', 'input', 'ui', 'player', 'chat', 'perf'].includes(op)) return { index, op, tick, timeMs: 2, ok: true, result: { path: `/echo ${op}` } }
       return { index, op, tick, timeMs: 1, ok: false, error: `不支持的 op ${op}` }
@@ -219,7 +220,7 @@ async function fakeCompanion(request: IncomingMessage, response: ServerResponse)
   if (path === '/screenshot') {
     state.images.push({ path, body })
     response.writeHead(200, { 'content-type': 'image/png' })
-    response.end(shotPng)
+    response.end(state.shot)
     return
   }
   json(response, 404, { error: 'unknown route' })
@@ -469,11 +470,23 @@ try {
         { op: 'screenshot' },
         { op: 'screenshot' },
         { op: 'screenshot' },
+        { op: 'screenshot' },
+        { op: 'screenshot' },
+        { op: 'screenshot' },
+        { op: 'screenshot' },
         { op: 'screenshot' }
       ]
     })
-    assert.equal(many.content.filter((item) => item.type === 'image').length, 4)
-    assert.match(bodyOf(many), /截图共 6 张，只内联前 4 张/)
+    assert.equal(many.content.filter((item) => item.type === 'image').length, 8, '默认最多内联 8 张')
+    assert.match(bodyOf(many), /截图共 10 张，只内联前 8 张/)
+    const limited = await toolOf('mc_script').run({ steps: [{ op: 'screenshot' }, { op: 'screenshot' }], max_inline_images: 1 })
+    assert.equal(limited.content.filter((item) => item.type === 'image').length, 1)
+    assert.match(bodyOf(limited), /截图共 2 张，只内联前 1 张/)
+    const none = await toolOf('mc_script').run({ steps: [{ op: 'screenshot' }], max_inline_images: 0 })
+    assert.equal(none.content.filter((item) => item.type === 'image').length, 0)
+    assert.match(bodyOf(none), /按要求未内联/)
+    const clamped = await toolOf('mc_script').run({ steps: [{ op: 'screenshot' }], max_inline_images: 99 })
+    assert.equal(clamped.content.filter((item) => item.type === 'image').length, 1)
     const noSave = await toolOf('mc_script').run({ steps: [{ op: 'screenshot' }], save_screenshots: false })
     assert.match(bodyOf(noSave), /脚本 1 步全部成功/)
     assert.equal(bodyOf(noSave).includes('截图 #0（screenshot）：'), false)
@@ -490,6 +503,25 @@ try {
     assert.equal(result.isError, true)
     assert.equal(firstLine(result), '脚本 2 步中 1 步失败：第 0 步（command）命令不存在')
     assert.match(bodyOf(result), /#1 wait 成功/)
+  })
+
+  await test('脚本：宽截图内联前缩到 1280，磁盘仍是原图', async () => {
+    const wide = encodePng(createImage(2560, 640, [10, 20, 30, 255]))
+    state.shot = wide
+    try {
+      const result = await toolOf('mc_script').run({ steps: [{ op: 'screenshot' }] })
+      assert.equal(result.isError, undefined)
+      const saved = bodyOf(result).match(/截图 #0（screenshot）：(.+\.png)/)
+      assert.ok(saved, bodyOf(result))
+      assert.deepEqual(await readFile(saved[1]), wide, '磁盘保留原分辨率')
+      const image = result.content.find((item) => item.type === 'image')
+      assert.ok(image?.data)
+      assert.deepEqual(decodePng(Buffer.from(image.data, 'base64')), scaleDown(decodePng(wide), 1280), '内联图与 mc_view 一样缩到 1280 宽')
+    } finally {
+      state.shot = shotPng
+    }
+    const plain = await toolOf('mc_script').run({ steps: [{ op: 'screenshot' }] })
+    assert.equal(plain.content.find((item) => item.type === 'image')?.data, shotPng.toString('base64'), '不宽于 1280 的截图原样内联')
   })
 
   await test('脚本：input 与 ui 步骤按单步工具的参数规范化', async () => {

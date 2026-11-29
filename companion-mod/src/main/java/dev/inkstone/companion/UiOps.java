@@ -15,6 +15,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.Element;
+import net.minecraft.client.gui.ParentElement;
 import net.minecraft.client.gui.screen.ChatScreen;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
@@ -41,6 +42,8 @@ import com.mojang.brigadier.suggestion.Suggestion;
 import com.mojang.brigadier.suggestion.Suggestions;
 
 final class UiOps {
+	private static final int MAX_WIDGET_DEPTH = 6;
+
 	private UiOps() {
 	}
 
@@ -92,7 +95,7 @@ final class UiOps {
 
 	private static List<ClickableWidget> clickable(Screen screen) {
 		List<ClickableWidget> widgets = new ArrayList<>();
-		for (Element element : screen.children()) {
+		for (Element element : Ui.reachable(screen.children(), MAX_WIDGET_DEPTH, (Element node) -> node instanceof ParentElement parent ? parent.children() : List.of())) {
 			if (element instanceof ClickableWidget widget && widget.visible) widgets.add(widget);
 		}
 		return widgets;

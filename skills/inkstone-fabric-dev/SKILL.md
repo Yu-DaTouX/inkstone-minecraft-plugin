@@ -135,7 +135,7 @@ description: 开发 Minecraft Fabric mod（新建项目、加物品方块、画�
 | `data/`：配方、战利品表、标签、进度、函数 | `/reload`（实测） | 同左 | `mc_apply` |
 | 世界生成、维度、伤害类型、附魔等动态注册表 | `/reload` 不更新 | 同左 | 重启，常常还要新世界 |
 
-新注册项的判定：`mc_apply` 发现新增了物品模型（`assets/<ns>/items/`、`models/item/`）、`blockstates`，或语言文件里多了 `item.<ns>.<名字>`、`block.<ns>.<名字>` 键时，会去游戏里查注册表，没注册就报「需要重启」。**只写了 Java 注册代码、还没加这些资源时判断不出来**，返回可能显示「已热替换」，但新东西并不存在。所以加了新注册项就直接 `mc_run action=restart`，再用 `mc_inspect what=registry`（如 `registry=minecraft:block filter=mymod:ruby_block`）或 `mc_command give` 确认它真的在。
+新注册项的判定：`mc_apply` 发现新增了物品模型（`assets/<ns>/items/`、`models/item/`）、`blockstates`，或语言文件里多了 `item.<ns>.<名字>`、`block.<ns>.<名字>` 键时，会去游戏里查注册表，没注册就报「需要重启」。只写了 Java 注册代码、还没加这些资源时，`mc_apply` 会扫描新增或改动的 `.class`：类里引用了 `net/minecraft/registry/Registry`（或 `net/minecraft/core/Registry`）并调用了 `register`，且这类代码位于静态初始化块、构造器或 `onInitialize`/`onInitializeClient` 中，就报「检测到类静态初始化或注册逻辑改动，需要重启」。扫描只覆盖本次编译改动到的类，判断不了启动时被其他类间接触发的注册，所以加了新注册项仍应 `mc_run action=restart`，再用 `mc_inspect what=registry`（如 `registry=minecraft:block filter=mymod:ruby_block`）或 `mc_command give` 确认它真的在。
 
 规律：只改「已经在跑的方法里面」的东西可以热替换；改「有哪些方法和字段」、或改「只在启动时执行一次」的代码要重启。为了少重启，可以把要反复调的数值和绘制逻辑放进普通方法体，而不是静态字段初始化。
 
@@ -157,3 +157,13 @@ description: 开发 Minecraft Fabric mod（新建项目、加物品方块、画�
 伴随 mod 支持 1.21–1.21.1 和 26.1.x（按项目版本自动选用、首次自动构建）。其他版本上 `mc_apply` 的编译和热替换照常可用，但截图、渲染、资源重载、执行命令不可用，`mc_run` 也不会自动建测试世界；这时用 GameTest 的截图和日志验证。
 
 26.x 的 `mc_view target=item/block` 走游戏的界面物品渲染：结果边长不超过窗口高度，3D 方块放大后会有像素感；没有物品形态的方块（如水、火）渲染不了。渲染时会短暂切到一个纯色界面，结束后回到原来的画面。
+
+## 严禁「假验证」（Agent 铁律）
+
+1. **静态初始化与注册必重启**：任何写在 `onInitialize`、`onInitializeClient`、`static {}` 或静态字段初始化里的代码（含 `Registry.register`、事件监听注册、网络包注册、属性绑定），JDWP 热替换后**绝不会再次执行**。哪怕 `mc_apply` 返回「已热替换」，只要动了启动期一次性逻辑，必须立刻 `mc_run action=restart`（或传 `restart_if_needed=true`），随后用 `mc_inspect what=registry` 确认注册项存在。
+2. **`/reload` 后必验日志**：改了 `data/`（配方、战利品表、标签）调用 `mc_apply` 后，不要看到 `数据已 /reload` 就认为成功——Minecraft 解析 JSON 失败不会让 `/reload` 报错。必须立刻查一次日志：`mc_apply` 现在会把重载期间新出现的 ERROR/WARN（含 `Couldn't parse`、`Parsing error`）直接附在返回的 notes 里，看到「⚠️ 重载期间日志出现异常」就修 JSON；没有提示时再用 `mc_logs levels=["ERROR"] lines=40` 复核。
+3. **禁止用命令伪造测试结论**：
+   - 测合成配方：必须真在工作台界面（`mc_ui`）摆原料或用 `mc_command recipe give` 验证能不能解锁，不能直接 `/give` 成品截图了事。
+   - 测方块掉落：必须切 `gamemode survival` 用真工具通过 `mc_input action=attack hold_ticks=N` 挖掉方块，再用 `mc_inspect what=entities type=minecraft:item` 查掉落物，不能在创造模式敲碎（创造模式不走掉落表）。
+   - 测伤害与战斗：必须先确认 `difficulty` 不是 `peaceful` 且目标不是假玩家（mock player），再用 `mc_inspect what=player` 或 `what=entities` 对比前后生命值。
+4. **悬停与短暂动画在同一脚本内截**：`mc_ui action=hover` 之后只要做任何别的界面操作，悬停就会取消；截 tooltip 必须用 `mc_script` 跑 `[{op:"ui",action:"hover",slot:N},{op:"wait",ticks:1},{op:"screenshot"}]` 一气呵成。

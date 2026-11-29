@@ -105,6 +105,7 @@ export type RestartReason =
   | 'jdwp-unavailable'
   | 'redefine-failed'
   | 'registration'
+  | 'clinit'
 
 export interface HotswapResult {
   swapped: string[]

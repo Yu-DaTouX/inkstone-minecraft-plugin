@@ -21,13 +21,14 @@ export function createSceneTools(outputDir) {
   const change = obj({ ...partProps }, ['id']); delete change.properties.role
   const targets = { type: 'array', minItems: 1, maxItems: 48, items: id }
   const view = { type: 'string', enum: ['oblique', 'front', 'section', 'top'] }
+  const scope = '[Standalone 3D prototype tool; does not write Minecraft blocks/models directly] '
   const tools = [
-    structureTool,
-    { name: 'scene_create', description: 'Create an editable metric scene from named extruded profiles. X span; profile vertices in local Y,Z (Z up).', inputSchema: obj({ scene: id, parts: { type: 'array', minItems: 1, maxItems: 48, items: part } }), annotations: { destructiveHint: false } },
-    { name: 'scene_inspect', description: 'Read selected parts: semantic role, dimensions, world bounds, extrusion length and editable local section coordinates.', inputSchema: obj({ scene: id, revision: {type:'string'}, targets }, ['scene']), annotations: { readOnlyHint: true } },
-    { name: 'scene_edit', description: 'Replace only the specified parameters of named parts. Requires the active revision. Returns old/new measurements and the new revision.', inputSchema: obj({ scene: id, base: {type:'string'}, changes: {type:'array', minItems:1,maxItems:48, items:change} }), annotations: { destructiveHint: false } },
-    { name: 'scene_preview', description: 'Render selected parts in Blender, optionally comparing with another revision using identical orthographic framing. Section is an end view, not a cutaway.', inputSchema: obj({ scene: id, revision: {type:'string'}, compare: {type:'string'}, targets, view }, ['scene','targets','view']), annotations: { readOnlyHint: true } },
-    { name: 'scene_export', description: 'Save an editable Blender .blend of the selected revision. Does not write to Minecraft.', inputSchema: obj({ scene: id, revision: {type:'string'} }, ['scene']), annotations: { destructiveHint: false } },
+    { ...structureTool, description: scope + structureTool.description },
+    { name: 'scene_create', description: scope + 'Create an editable metric scene from named extruded profiles. X span; profile vertices in local Y,Z (Z up).', inputSchema: obj({ scene: id, parts: { type: 'array', minItems: 1, maxItems: 48, items: part } }), annotations: { destructiveHint: false } },
+    { name: 'scene_inspect', description: scope + 'Read selected parts: semantic role, dimensions, world bounds, extrusion length and editable local section coordinates.', inputSchema: obj({ scene: id, revision: {type:'string'}, targets }, ['scene']), annotations: { readOnlyHint: true } },
+    { name: 'scene_edit', description: scope + 'Replace only the specified parameters of named parts. Requires the active revision. Returns old/new measurements and the new revision.', inputSchema: obj({ scene: id, base: {type:'string'}, changes: {type:'array', minItems:1,maxItems:48, items:change} }), annotations: { destructiveHint: false } },
+    { name: 'scene_preview', description: scope + 'Render selected parts in Blender, optionally comparing with another revision using identical orthographic framing. Section is an end view, not a cutaway.', inputSchema: obj({ scene: id, revision: {type:'string'}, compare: {type:'string'}, targets, view }, ['scene','targets','view']), annotations: { readOnlyHint: true } },
+    { name: 'scene_export', description: scope + 'Save an editable Blender .blend of the selected revision. Does not write to Minecraft.', inputSchema: obj({ scene: id, revision: {type:'string'} }, ['scene']), annotations: { destructiveHint: false } },
   ]
   function fail(message) { throw Error(message) }
   function isId(x) { return typeof x === 'string' && /^[a-z][a-z0-9_-]{0,39}$/.test(x) }

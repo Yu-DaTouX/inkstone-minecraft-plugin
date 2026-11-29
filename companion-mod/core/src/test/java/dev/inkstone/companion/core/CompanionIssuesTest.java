@@ -46,6 +46,46 @@ public final class CompanionIssuesTest {
 		return result.get(1, TimeUnit.SECONDS);
 	}
 
+		private static void nestedWidgets() {
+		Node root = new Node("screen");
+		Node list = new Node("list");
+		Node row = new Node("row");
+		Node button = new Node("button");
+		Node field = new Node("field");
+		root.children.add(list);
+		list.children.add(row);
+		row.children.add(button);
+		row.children.add(field);
+		check(Ui.reachable(List.of(root), 6, Node::kids).equals(List.of(root, list, row, button, field)), "nested parent elements are walked depth first");
+		check(Ui.reachable(List.of(root), 2, Node::kids).equals(List.of(root, list, row)), "depth limit stops before deeper rows");
+		Node loop = new Node("loop");
+		loop.children.add(loop);
+		check(Ui.reachable(List.of(loop), 6, Node::kids).equals(List.of(loop)), "identity check stops cyclic parents");
+		Node a = new Node("a"), b = new Node("b");
+		a.children.add(b);
+		b.children.add(a);
+		check(Ui.reachable(List.of(a), 6, Node::kids).equals(List.of(a, b)), "two-node cycle is visited once");
+		check(Ui.reachable(List.of(root, button), 6, Node::kids).size() == 5, "same widget reached twice appears once");
+	}
+
+	static final class Node {
+		final String name;
+		final List<Node> children = new java.util.ArrayList<>();
+
+		Node(String name) {
+			this.name = name;
+		}
+
+		List<Node> kids() {
+			return children;
+		}
+
+		@Override
+		public String toString() {
+			return name;
+		}
+	}
+
 	public static void main(String[] args) throws Exception {
 		var field = Companion.class.getDeclaredField("TICKS");
 		field.setAccessible(true);
@@ -64,6 +104,7 @@ public final class CompanionIssuesTest {
 		ScheduledExecutorService timer = Executors.newScheduledThreadPool(2);
 		try {
 			GameBridge bridge = (GameBridge) Proxy.newProxyInstance(GameBridge.class.getClassLoader(), new Class<?>[] {GameBridge.class}, (proxy, method, values) -> switch (method.getName()) {
+				case "status" -> Map.of("inWorld", true);
 				case "look" -> new GameBridge.PlayerLook(0, 0, 0, 1.62, 90, 0, 70);
 				case "setLook" -> null;
 				case "serverLook" -> acknowledgements.incrementAndGet() >= 3;
@@ -92,6 +133,21 @@ public final class CompanionIssuesTest {
 				}
 				default -> throw new UnsupportedOperationException(method.getName());
 			});
+			var observerDir = java.nio.file.Files.createTempDirectory("inkstone-observer-test");
+			var observer = LauncherObserver.start(bridge, observerDir, observerDir);
+			try (var records = java.nio.file.Files.list(observerDir)) {
+				var file = records.findFirst().orElseThrow();
+				var entry = json(java.nio.file.Files.readString(file));
+				try (var http = java.net.http.HttpClient.newHttpClient()) {
+					for (String route : List.of("/observe/status", "/control")) {
+						var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:" + entry.get("port").getAsInt() + route)).header("Authorization", "Bearer " + entry.get("token").getAsString()).POST(java.net.http.HttpRequest.BodyPublishers.noBody()).build();
+						var reply = http.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+						check(route.equals("/control") ? reply.statusCode() == 403 : reply.statusCode() == 200 && json(reply.body()).get("inWorld").getAsBoolean(), "observer boundary " + route);
+					}
+				}
+				java.nio.file.Files.delete(file);
+			} finally { observer.stop(); }
+			java.nio.file.Files.delete(observerDir);
 			Control control = Control.fromProperties();
 			Router router = new Router(bridge, control);
 			timer.scheduleAtFixedRate(ticks::incrementAndGet, 1, 10, TimeUnit.MILLISECONDS);
@@ -184,6 +240,7 @@ public final class CompanionIssuesTest {
 			entity.set(true);
 			Scripts.tick(router);
 			check(commands.get() == commandsBeforeTakeover, "returning control never resumes commands from the cancelled script");
+			nestedWidgets();
 			passed += NativeTitleBarTest.run();
 			System.out.println("Companion issue regressions: " + passed + " passed");
 		} finally { timer.shutdownNow(); }

@@ -37,6 +37,7 @@ import {
   type WaitUntil
 } from '../src/core/dev/interact.ts'
 import { statePaths } from '../src/core/dev/session.ts'
+import { decodePng, encodePng, scaleDown } from '../src/core/dev/png.ts'
 import type { DevProject } from '../src/core/dev/runner.ts'
 import { failure, text, type ToolContent, type ToolDefinition, type ToolResult } from './protocol.ts'
 import { USER_IN_CONTROL, type McpContext } from './tools.ts'
@@ -44,7 +45,7 @@ import { tickCommands } from './tools-tick.ts'
 
 const PROJECT_PROPERTY = { type: 'string', description: 'Fabric mod 项目根目录（含 build.gradle）。省略时用 INKSTONE_MC_PROJECT 或当前目录' }
 
-const MAX_IMAGES = 4
+const DEFAULT_MAX_IMAGES = 8
 const MAX_TEXT = 400
 
 function str(args: Record<string, unknown>, key: string): string | undefined {
@@ -777,7 +778,8 @@ export function createInteractTools(context: McpContext): ToolDefinition[] {
             }
           },
           timeout_ticks: { type: 'number', description: '整串步骤的总超时 tick 数，默认 200' },
-          save_screenshots: { type: 'boolean', description: '把返回的截图存到项目 .inkstone/dev/shots，默认 true' }
+          save_screenshots: { type: 'boolean', description: '把返回的截图存到项目 .inkstone/dev/shots，默认 true' },
+          max_inline_images: { type: 'number', description: '最多内联多少张截图（0–20，默认 8）；磁盘仍保存原图' }
         },
         required: ['steps']
       },
@@ -810,11 +812,15 @@ export function createInteractTools(context: McpContext): ToolDefinition[] {
         const formatted = formatScript(reply, saved)
         const body = `${formatted.body}${saveNote}`
         const content: ToolContent[] = [{ type: 'text', text: body }]
-        for (const shot of saved.slice(0, MAX_IMAGES)) {
+        const maxInline = clamp(Math.round(num(args, 'max_inline_images') ?? DEFAULT_MAX_IMAGES), 0, 20)
+        for (const shot of saved.slice(0, maxInline)) {
           const png = reply.results.find((result) => result.index === shot.index)?.image
-          if (png) content.push({ type: 'image', data: png.toString('base64'), mimeType: 'image/png' })
+          if (!png) continue
+          const decoded = decodePng(png)
+          const scaled = scaleDown(decoded, 1280)
+          content.push({ type: 'image', data: (scaled === decoded ? png : encodePng(scaled)).toString('base64'), mimeType: 'image/png' })
         }
-        if (saved.length > MAX_IMAGES) content[0].text += `\n（截图共 ${saved.length} 张，只内联前 ${MAX_IMAGES} 张；其余见上面的路径）`
+        if (saved.length > maxInline) content[0].text += maxInline ? `\n（截图共 ${saved.length} 张，只内联前 ${maxInline} 张；其余见上面的路径）` : `\n（截图共 ${saved.length} 张，按要求未内联；见上面的路径）`
         return { content, isError: formatted.failed || undefined }
       }
     },
