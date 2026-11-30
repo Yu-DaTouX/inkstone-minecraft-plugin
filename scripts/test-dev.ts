@@ -758,6 +758,37 @@ try {
     assert.deepEqual(calls, ['companion:/chat:-', 'companion:/chat:7'])
   })
 
+  await test('MCP：服务端命令失败且没有回显时说明游戏没给原因并指出排查入口', async () => {
+    const base = stubProject('agent', [])
+    const project = {
+      ...base,
+      command: async (command: string) => ({ command, ok: false, output: [], error: null }),
+      companion: async (path: string) => (path === '/chat' ? { latest: 3, messages: [] } : { playing: true })
+    } as unknown as DevProject
+    const failed = await toolOf(stubTools(project), 'mc_command').run({ command: '/execute as @e[tag=missing] run data get entity @s Health' })
+    assert.equal(failed.isError, true)
+    assert.match(bodyOf(failed), /游戏报告命令失败，但没有给出原因/)
+    assert.match(bodyOf(failed), /执行期间也没有新的聊天/)
+    assert.match(bodyOf(failed), /check=true/)
+    assert.match(bodyOf(failed), /\/execute if entity/)
+  })
+
+  await test('MCP：读不到聊天时不断言执行期间没有新消息', async () => {
+    const base = stubProject('agent', [])
+    const project = {
+      ...base,
+      command: async (command: string) => ({ command, ok: true, output: [], error: null }),
+      companion: async (path: string) => {
+        if (path === '/chat') throw new Error('fetch failed')
+        return { playing: true }
+      }
+    } as unknown as DevProject
+    const quiet = await toolOf(stubTools(project), 'mc_command').run({ command: '/time set day' })
+    assert.equal(quiet.isError, undefined)
+    assert.match(bodyOf(quiet), /读不到聊天，无法确认/)
+    assert.doesNotMatch(bodyOf(quiet), /执行期间也没有新的聊天/)
+  })
+
   await test('MCP：并发的服务端命令排队执行，兜底消息不串到别的命令', async () => {
     const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
     const chat: Array<{ seq: number; time: number; kind: string; text: string }> = []

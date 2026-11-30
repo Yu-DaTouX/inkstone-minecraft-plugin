@@ -304,7 +304,7 @@ async function chatLatest(project: DevProject): Promise<number | undefined> {
   }
 }
 
-async function chatAfter(project: DevProject, since: number): Promise<string[]> {
+async function chatAfter(project: DevProject, since: number): Promise<string[] | null> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (attempt > 0) await sleep(300)
     try {
@@ -312,7 +312,7 @@ async function chatAfter(project: DevProject, since: number): Promise<string[]> 
       const messages = Array.isArray(reply?.messages) ? (reply.messages as Array<Record<string, unknown>>) : []
       if (messages.length) return formatChat(messages).split('\n')
     } catch {
-      return []
+      return null
     }
   }
   return []
@@ -532,10 +532,16 @@ export function createTools(context: McpContext): ToolDefinition[] {
         const { result, echoed } = await serializedCommand(project, async () => {
           const before = await chatLatest(project)
           const result = await project.command(command)
-          const echoed = result.output.length || before === undefined ? [] : await chatAfter(project, before)
+          const echoed = result.output.length ? [] : before === undefined ? null : await chatAfter(project, before)
           return { result, echoed }
         })
-        const output = result.output.length ? result.output : echoed.length ? ['（命令来源没有回显，下面是执行期间新增的聊天/系统消息）', ...echoed] : ['（没有输出，执行期间也没有新的聊天/系统消息；命令若会打开界面，用 mc_ui read 查看）']
+        const chatNote = echoed === null ? '读不到聊天，无法确认执行期间有没有新消息' : '执行期间也没有新的聊天/系统消息'
+        const silent = result.ok
+          ? `（没有输出，${chatNote}；命令若会打开界面，用 mc_ui read 查看）`
+          : result.error
+            ? `（没有输出，${chatNote}）`
+            : `（游戏报告命令失败，但没有给出原因，${chatNote}。execute 的 as/at/if/unless 没有匹配到实体或条件不成立时，Minecraft 不回显任何信息；用 check=true 确认能解析，单独执行 /execute if entity <选择器> 确认目标存在，或用 mc_inspect 查看现场）`
+        const output = result.output.length ? result.output : echoed?.length ? ['（命令来源没有回显，下面是执行期间新增的聊天/系统消息）', ...echoed] : [silent]
         const body = [`/${result.command.replace(/^\//, '')}`, ...output]
         if (result.error) body.push(`错误：${result.error}`)
         return result.ok ? text(body.join('\n')) : failure(body.join('\n'))
